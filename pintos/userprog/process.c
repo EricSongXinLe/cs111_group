@@ -80,6 +80,24 @@ static void start_process(void *file_name_) {
     argv[argc] = program_name; //argv[0] is program name
     argc++;
 
+    char* save = NULL;
+    char* rest_of_args = rptr +1;
+    char* token = strtok_r(rest_of_args, " \t\n\r", &save);
+
+    while (token != NULL) {
+        argv[argc] = token;
+        argc++;
+        token = strtok_r(NULL, " \t\n\r", &save);
+    }
+    argv[argc] = NULL; //null terminate argv
+
+
+    printf("DEBUG!!!! ARGV\n");
+    for (int i = 0; i < argc; i++) {
+        printf("argv[%d] = '%s'\n", i, argv[i]);
+    }
+    printf("argc = %d\n\n", argc);
+
     /* Initialize interrupt frame and load executable. */
     memset(&if_, 0, sizeof if_);
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
