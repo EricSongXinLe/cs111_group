@@ -6,6 +6,8 @@
 #include "threads/interrupt.h"
 #include "threads/thread.h"
 
+#include "lib/kernel/stdio.h"
+
 static void syscall_handler(struct intr_frame *);
 
 void syscall_init(void) {
@@ -30,7 +32,13 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
         thread_exit();
     }else if(args[0] == SYS_INCREMENT) {
         f->eax = (int) args[1]+1;
-    }else if(args[0] == SYS_WRITE) { //Write logic not implemented yet
-        return 0;
+    }else if(args[0] == SYS_WRITE) {
+        int fd = args[1];
+        if(fd ==1){
+            const char* buffer = (const char*) args[2];
+            size_t size = (size_t) args[3];
+            putbuf(buffer, size);
+            f->eax = size;
+        }
     }
 }
