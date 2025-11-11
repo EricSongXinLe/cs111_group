@@ -73,7 +73,7 @@ static void start_process(void *file_name_) {
     *rptr = '\0';
     program_name = lptr;
 
-    printf("\nDEBUG!!!!!!Program name: %s\n\n", program_name);
+    //printf("\nDEBUG!!!!!!Program name: %s\n\n", program_name);
 
     char* argv[32]; //number of args allowed
     int argc =0;
@@ -91,13 +91,13 @@ static void start_process(void *file_name_) {
     }
     argv[argc] = NULL; //null terminate argv
 
-
+    /*
     printf("DEBUG!!!! ARGV\n");
     for (int i = 0; i < argc; i++) {
         printf("argv[%d] = '%s'\n", i, argv[i]);
     }
     printf("argc = %d\n\n", argc);
-
+    */
     /* Initialize interrupt frame and load executable. */
     memset(&if_, 0, sizeof if_);
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
