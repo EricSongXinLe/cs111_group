@@ -76,7 +76,7 @@ static void start_process(void *file_name_) {
     //printf("\nDEBUG!!!!!!Program name: %s\n\n", program_name);
 
     char* argv[32]; //number of args allowed
-    int argc =0;
+    int argc = 0;
     argv[argc] = program_name; //argv[0] is program name
     argc++;
 
