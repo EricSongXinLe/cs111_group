@@ -20,6 +20,7 @@
 #include "userprog/gdt.h"
 #include "userprog/pagedir.h"
 #include "userprog/tss.h"
+#include "threads/malloc.h"
 
 static struct semaphore temporary;
 static thread_func start_process NO_RETURN;
@@ -55,12 +56,55 @@ static void start_process(void *file_name_) {
     struct intr_frame if_;
     bool success;
 
+    char* program_name;
+    //program_name = malloc(sizeof(char) * 1024);  No need to malloc
+    
+    
+    char* lptr;
+    char* rptr;
+    lptr = file_name;
+    while ((*lptr) != '\0' && (*lptr==' ' || *lptr=='\t')) {
+        lptr++;
+    }
+    rptr = lptr;
+    while ((*rptr) != '\0' && !(*rptr==' ' || *rptr=='\t')) {
+        rptr++;
+    }
+    *rptr = '\0';
+    program_name = lptr;
+
+    //printf("\nDEBUG!!!!!!Program name: %s\n\n", program_name);
+
+    char* argv[32]; //number of args allowed
+    int argc = 0;
+    argv[argc] = program_name; //argv[0] is program name
+    argc++;
+
+    char* save = NULL;
+    char* rest_of_args = rptr +1;
+    char* token = strtok_r(rest_of_args, " \t\n\r", &save);
+
+    while (token != NULL) {
+        argv[argc] = token;
+        argc++;
+        token = strtok_r(NULL, " \t\n\r", &save);
+    }
+    argv[argc] = NULL; //null terminate argv
+
+    /*
+    printf("DEBUG!!!! ARGV\n");
+    for (int i = 0; i < argc; i++) {
+        printf("argv[%d] = '%s'\n", i, argv[i]);
+    }
+    printf("argc = %d\n\n", argc);
+    */
     /* Initialize interrupt frame and load executable. */
     memset(&if_, 0, sizeof if_);
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
     if_.cs = SEL_UCSEG;
     if_.eflags = FLAG_IF | FLAG_MBS;
-    success = load(file_name, &if_.eip, &if_.esp);
+    success = load(program_name, &if_.eip, &if_.esp);
+    
 
     /* If load failed, quit. */
     palloc_free_page(file_name);
