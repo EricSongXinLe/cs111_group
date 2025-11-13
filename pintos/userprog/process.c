@@ -24,7 +24,7 @@
 
 static struct semaphore temporary;
 static thread_func start_process NO_RETURN;
-static bool load(const char *cmdline, void (**eip)(void), void **esp);
+static bool load(const char *cmdline, void (**eip)(void), void **esp, char** argv, int argc);
 
 /* Starts a new thread running a user program loaded from
    FILENAME.  The new thread may be scheduled (and may even exit)
@@ -42,8 +42,24 @@ tid_t process_execute(const char *file_name) {
         return TID_ERROR;
     strlcpy(fn_copy, file_name, PGSIZE);
 
+    char* program_name;
+
+    program_name = malloc(sizeof(char) * 1024);
+    strlcpy(program_name, file_name, PGSIZE);
+    char* lptr;
+    char* rptr;
+    lptr = program_name;
+    while ((*lptr) != '\0' && (*lptr==' ' || *lptr=='\t')) {
+        lptr++;
+    }
+    rptr = lptr;
+    while ((*rptr) != '\0' && !(*rptr==' ' || *rptr=='\t')) {
+        rptr++;
+    }
+    *rptr = '\0';
+    program_name = lptr;
     /* Create a new thread to execute FILE_NAME. */
-    tid = thread_create(file_name, PRI_DEFAULT, start_process, fn_copy);
+    tid = thread_create(program_name, PRI_DEFAULT, start_process, fn_copy);
     if (tid == TID_ERROR)
         palloc_free_page(fn_copy);
     return tid;
@@ -103,7 +119,7 @@ static void start_process(void *file_name_) {
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
     if_.cs = SEL_UCSEG;
     if_.eflags = FLAG_IF | FLAG_MBS;
-    success = load(program_name, &if_.eip, &if_.esp);
+    success = load(program_name, &if_.eip, &if_.esp, argv, argc);
     
 
     /* If load failed, quit. */
@@ -233,7 +249,7 @@ struct Elf32_Phdr {
 #define PF_W 2 /* Writable. */
 #define PF_R 4 /* Readable. */
 
-static bool setup_stack(void **esp);
+static bool setup_stack(void **esp, char** argv, int argc);
 static bool validate_segment(const struct Elf32_Phdr *, struct file *);
 static bool load_segment(struct file *file, off_t ofs, uint8_t *upage,
                          uint32_t read_bytes, uint32_t zero_bytes,
@@ -243,7 +259,7 @@ static bool load_segment(struct file *file, off_t ofs, uint8_t *upage,
    Stores the executable's entry point into *EIP
    and its initial stack pointer into *ESP.
    Returns true if successful, false otherwise. */
-bool load(const char *file_name, void (**eip)(void), void **esp) {
+bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, int argc) {
     struct thread *t = thread_current();
     struct Elf32_Ehdr ehdr;
     struct file *file = NULL;
@@ -326,7 +342,7 @@ bool load(const char *file_name, void (**eip)(void), void **esp) {
     }
 
     /* Set up stack. */
-    if (!setup_stack(esp))
+    if (!setup_stack(esp, argv, argc))
         goto done;
 
     /* Start address. */
@@ -444,15 +460,50 @@ static bool load_segment(struct file *file, off_t ofs, uint8_t *upage,
 
 /* Create a minimal stack by mapping a zeroed page at the top of
    user virtual memory. */
-static bool setup_stack(void **esp) {
+static bool setup_stack(void **esp, char** argv, int argc) {
     uint8_t *kpage;
     bool success = false;
 
     kpage = palloc_get_page(PAL_USER | PAL_ZERO);
     if (kpage != NULL) {
         success = install_page(((uint8_t *) PHYS_BASE) - PGSIZE, kpage, true);
-        if (success)
-            *esp = PHYS_BASE -12;
+        if (success){
+            //*esp = PHYS_BASE -12;
+            uint8_t *sp = PHYS_BASE; //byte addressable
+            argv[argc]=NULL;
+            for(int i = argc-1; i>=0; i--){
+                size_t arg_len = strlen(argv[i])+1;
+                sp -= arg_len;
+                memcpy(sp, argv[i], arg_len);
+                argv[i] = (char*)sp; //update argv to point to stack location
+            }
+
+
+            size_t additional=(argc+4)*4; //argc+1 argv ptrs, and ptr to array of ptrs + argc + fakereturn address
+            uintptr_t esp_no_align = (uintptr_t)sp - additional; //esp if we don't do alignment
+            size_t padding = (esp_no_align-12) % 16;
+            if(padding !=0){
+            sp -= padding; //add padding to align stack to multiple of 16
+        }
+             
+
+            
+            for(int i = argc; i>=0; i--){
+                sp -= sizeof(char*); //-4
+                *((char**)sp) = argv[i];
+            }
+
+            char** argv_ptr = (char**) sp;
+            sp -= 4;
+            *((char***)sp) = argv_ptr; //pointer to the array of pointers to argvs
+            sp -= 4;
+            *((int*)sp) = argc;
+            sp -= 4;
+            *((void(**)(void))sp) = NULL;
+
+            //TODO 
+            *esp = sp;
+        }
         else
             palloc_free_page(kpage);
     }
