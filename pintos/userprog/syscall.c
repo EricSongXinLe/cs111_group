@@ -8,13 +8,30 @@
 
 #include "lib/kernel/stdio.h"
 
+#include "userprog/pagedir.h"
+#include "threads/vaddr.h"
+
 static void syscall_handler(struct intr_frame *);
 
+void exit(int status){
+    printf("Thread %s: exit, exit_code is (%d)\n", thread_current()->name, status);
+    thread_exit();
+}
+
+void check_address(void* addr){
+    if(addr == NULL || !(is_user_vaddr(addr))){
+        uint32_t* pt = pagedir_get_page(thread_current()->pagedir, addr);
+        if(pt == NULL){
+            exit(-1);
+        }
+    }
+}
 void syscall_init(void) {
     intr_register_int(0x30, 3, INTR_ON, syscall_handler, "syscall");
 }
 
 static void syscall_handler(struct intr_frame *f UNUSED) {
+    check_address(f->esp);
     uint32_t *args = ((uint32_t *) f->esp);
 
     /*
@@ -29,14 +46,19 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
     uint32_t syscall_num = args[0];
     switch (syscall_num){
         case SYS_EXIT:
+            check_address((void*) args[1]);
             f->eax = args[1];
             printf("%s: exit(%d)\n", thread_current()->name, args[1]);
             thread_exit();
             break;
         case SYS_INCREMENT: 
+            check_address((void*) args[1]);
             f->eax = (int) args[1]+1;
             break;
         case SYS_WRITE: {
+            check_address((void*) args[1]);
+            check_address((void*) args[2]);
+            check_address((void*) args[3]);
             int fd = args[1];
             if(fd ==1){
                 const char* buffer = (const char*) args[2];
