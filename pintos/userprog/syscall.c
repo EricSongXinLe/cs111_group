@@ -30,6 +30,7 @@ void syscall_init(void) {
 static void syscall_handler(struct intr_frame *f UNUSED) {
     check_address(f->esp);
     check_address((void*) (f->esp + 3));
+    /* In sc-boundary-3 they would set ESP right next to invalid user address, so start of esp and end must be checked*/
     uint32_t *args = ((uint32_t *) f->esp);
 
     /*
