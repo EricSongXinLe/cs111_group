@@ -14,16 +14,13 @@
 static void syscall_handler(struct intr_frame *);
 
 void exit(int status){
-    printf("Thread %s: exit, exit_code is (%d)\n", thread_current()->name, status);
+    printf("%s: exit(%d)\n", thread_current()->name, status); //do NOT CHANGE THIS FORMAT!!!
     thread_exit();
 }
 
 void check_address(void* addr){
-    if(addr == NULL || !(is_user_vaddr(addr))){
-        uint32_t* pt = pagedir_get_page(thread_current()->pagedir, addr);
-        if(pt == NULL){
-            exit(-1);
-        }
+    if(addr == NULL || !(is_user_vaddr(addr)) || pagedir_get_page(thread_current()->pagedir, addr) == NULL){
+        exit(-1);
     }
 }
 void syscall_init(void) {
@@ -46,27 +43,31 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
     uint32_t syscall_num = args[0];
     switch (syscall_num){
         case SYS_EXIT:
-            check_address((void*) args[1]);
-            f->eax = args[1];
-            printf("%s: exit(%d)\n", thread_current()->name, args[1]);
-            thread_exit();
+            check_address((void*) (args+1)); //args+1 is NOT args[1].
+            //f->eax = args[1];
+            exit((int) args[1]);
             break;
         case SYS_INCREMENT: 
-            check_address((void*) args[1]);
+            check_address((void*) (args+1));
             f->eax = (int) args[1]+1;
             break;
         case SYS_WRITE: {
-            check_address((void*) args[1]);
-            check_address((void*) args[2]);
-            check_address((void*) args[3]);
+            check_address((void*) (args+1));
+            check_address((void*) (args+2));
+            check_address((void*) (args+3));
             int fd = args[1];
             if(fd ==1){
                 const char* buffer = (const char*) args[2];
+                check_address((void*) buffer); // check start of buff
                 size_t size = (size_t) args[3];
+                check_address((void*) (buffer + size -1)); //check end of buff
                 putbuf(buffer, size);
                 f->eax = size;
             }
             break;
         }
+        default:
+            exit(-1);
+            break;
     }
 }
