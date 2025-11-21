@@ -29,6 +29,7 @@ void syscall_init(void) {
 
 static void syscall_handler(struct intr_frame *f UNUSED) {
     check_address(f->esp);
+    check_address((void*) (f->esp + 3));
     uint32_t *args = ((uint32_t *) f->esp);
 
     /*
@@ -60,9 +61,13 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
                 const char* buffer = (const char*) args[2];
                 check_address((void*) buffer); // check start of buff
                 size_t size = (size_t) args[3];
-                check_address((void*) (buffer + size -1)); //check end of buff
-                putbuf(buffer, size);
-                f->eax = size;
+                if(size > 0){
+                    check_address((void*) (buffer + size -1)); //check end of buff
+                    putbuf(buffer, size);
+                    f->eax = size;
+                } else {
+                    f->eax = 0;
+                }
             }
             break;
         }
