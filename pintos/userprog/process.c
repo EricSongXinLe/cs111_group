@@ -115,6 +115,12 @@ static void start_process(void *file_name_) {
     printf("argc = %d\n\n", argc);
     */
     /* Initialize interrupt frame and load executable. */
+
+    struct thread *t = thread_current();
+    t->fd_table = palloc_get_page(PAL_ZERO);
+
+    t->fd_count = 2; //0 and 1 are already there
+
     memset(&if_, 0, sizeof if_);
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
     if_.cs = SEL_UCSEG;
@@ -154,6 +160,24 @@ int process_wait(tid_t child_tid UNUSED) {
 /* Free the current process's resources. */
 void process_exit(void) {
     struct thread *cur = thread_current();
+
+    if (cur->fd_table != NULL) {
+        //add a lock??
+        for (int i = 2; i < 128; i++) {
+            if (cur->fd_table[i] != NULL) {
+                file_close(cur->fd_table[i]);
+            }
+        }
+        //release the lock
+        palloc_free_page(cur->fd_table);
+        cur->fd_table = NULL;
+    }
+
+    if (cur->executable != NULL) {
+        file_close(cur->executable);
+        cur->executable = NULL;
+    }
+
     uint32_t *pd;
 
     /* Destroy the current process's page directory and switch back
