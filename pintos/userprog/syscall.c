@@ -92,12 +92,18 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             check_address((void*) (args+2));
             check_address((void*) (args+3));
             int fd = args[1];
+            const char* buffer = (const char*) args[2]; //must check buff before read
+            size_t size = (size_t) args[3];
+            check_address((void*) buffer); // check start of buff
+            if(size > 0){
+                check_address((void*) (buffer + size -1)); //check end of buff
+            }
             if(fd ==1){
-                const char* buffer = (const char*) args[2];
-                check_address((void*) buffer); // check start of buff
-                size_t size = (size_t) args[3];
+                //const char* buffer = (const char*) args[2];
+                //check_address((void*) buffer); // check start of buff
+                //size_t size = (size_t) args[3];
                 if(size > 0){
-                    check_address((void*) (buffer + size -1)); //check end of buff
+                    //check_address((void*) (buffer + size -1)); //check end of buff
                     putbuf(buffer, size);
                     f->eax = size;
                 } else {
