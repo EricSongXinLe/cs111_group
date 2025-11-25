@@ -13,6 +13,7 @@
 
 #include "filesys/filesys.h"
 #include "filesys/file.h"
+#include "devices/input.h"
 
 static struct lock file_lock;
 
@@ -104,11 +105,24 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
                 //size_t size = (size_t) args[3];
                 if(size > 0){
                     //check_address((void*) (buffer + size -1)); //check end of buff
+                    lock_acquire(&file_lock);
                     putbuf(buffer, size);
                     f->eax = size;
+                    lock_release(&file_lock);
                 } else {
                     f->eax = 0;
                 }
+            } else {
+                lock_acquire(&file_lock);
+                struct file* file = get_file(fd);
+                int ret;
+                if(file == NULL){
+                    ret = -1;
+                } else {
+                    ret = file_write(file, buffer, size); //see file.h
+                }
+                f->eax = ret;
+                lock_release(&file_lock);
             }
             break;
         }
@@ -136,7 +150,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             } else {
                 int fd = add_file(ptr);
                 if(fd == -1){
-                    file_close(ptr);
+                    file_close(ptr); //see file.h
                 }
                 f->eax = fd;
             }
@@ -162,7 +176,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             if(file == NULL){
                 f->eax = -1;
             } else {
-                f->eax = file_length(file);
+                f->eax = file_length(file); //see file.h
             }
             lock_release(&file_lock);
             break;
@@ -172,6 +186,63 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             int fd = args[1];
             lock_acquire(&file_lock);
             close_file(fd);
+            lock_release(&file_lock);
+            break;
+        }
+        case SYS_READ:{
+            check_address((void *)(args + 1)); 
+            check_address((void *)(args + 2)); 
+            check_address((void *)(args + 3)); 
+            int fd = args[1];
+            void* buffer = (void*) args[2];
+            size_t size = (size_t) args[3];
+            check_address(buffer);
+            if(size >0){
+                check_address((void*)(buffer + size -1));
+            }
+
+            if(fd ==0){
+                for(size_t i=0; i<size; i++){
+                    ((char*)buffer)[i] = input_getc();
+                }
+                f->eax = size;
+            } else {
+                lock_acquire(&file_lock);
+                struct file* file = get_file(fd);
+                int ret = -1;
+                if(file != NULL){
+                    ret = file_read(file, buffer, size); //see file.h
+                }
+                f->eax = ret;
+                lock_release(&file_lock);
+            }
+            break;
+        }
+        case SYS_TELL:{
+            check_address((void *)(args + 1)); 
+            int fd = args[1];
+
+            lock_acquire(&file_lock);
+            struct file* file = get_file(fd);
+            int ret = -1;
+            if(file != NULL){
+                ret = file_tell(file); //see file.h
+            }
+            f->eax = ret;
+            lock_release(&file_lock);
+            break;
+        }
+        case SYS_SEEK:{
+            check_address((void *)(args + 1)); 
+            check_address((void *)(args + 2)); 
+            int fd = args[1];
+            size_t position = (size_t) args[2];
+
+            lock_acquire(&file_lock);
+            struct file* file = get_file(fd);
+            if(file != NULL){
+                file_seek(file, position);
+            }
             lock_release(&file_lock);
             break;
         }
