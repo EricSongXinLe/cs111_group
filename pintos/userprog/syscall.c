@@ -12,7 +12,7 @@
 #include "devices/shutdown.h" // 必须包含 shutdown_power_off
 #include "userprog/process.h" // 必须包含 process_execute
 
-static struct lock file_lock;
+struct lock file_lock;
 
 static void syscall_handler(struct intr_frame *);
 

@@ -21,7 +21,7 @@
 #include "userprog/pagedir.h"
 #include "userprog/tss.h"
 #include "threads/malloc.h"
-
+#include "userprog/syscall.h"
 static struct semaphore temporary;
 static thread_func start_process NO_RETURN;
 static bool load(const char *cmdline, void (**eip)(void), void **esp, char** argv, int argc);
@@ -233,7 +233,7 @@ int process_wait(tid_t child_tid) {
 /* Free the current process's resources. */
 void process_exit(void) {
     struct thread *cur = thread_current();
-
+    lock_acquire(&file_lock);
     if (cur->fd_table != NULL) {
         //add a lock??
         for (int i = 2; i < 128; i++) {
@@ -251,7 +251,7 @@ void process_exit(void) {
         file_close(cur->executable);
         cur->executable = NULL;
     }
-
+    lock_release(&file_lock);
     if (cur->my_status != NULL) {
         // 1. 记录退出码 (假设你已经在 thread_exit 或 syscall exit 里设置了 cur->exit_code)
         // 或者直接在这里从 thread struct 取值
@@ -388,21 +388,25 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
     process_activate();
 
     /* Open executable file. */
+    lock_acquire(&file_lock);
     file = filesys_open(file_name);
     if (file == NULL) {
+        lock_release(&file_lock);
         printf("load: %s: open failed\n", file_name);
         goto done;
     }
 
     thread_current()->executable = file;
     file_deny_write(file);
-
+    // lock_release(&file_lock);
     /* Read and verify executable header. */
     if (file_read(file, &ehdr, sizeof ehdr) != sizeof ehdr ||
         memcmp(ehdr.e_ident, "\177ELF\1\1\1", 7) || ehdr.e_type != 2 ||
         ehdr.e_machine != 3 || ehdr.e_version != 1 ||
         ehdr.e_phentsize != sizeof(struct Elf32_Phdr) || ehdr.e_phnum > 1024) {
+        
         printf("load: %s: error loading executable\n", file_name);
+        lock_release(&file_lock);
         goto done;
     }
 
@@ -411,12 +415,16 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
     for (i = 0; i < ehdr.e_phnum; i++) {
         struct Elf32_Phdr phdr;
 
-        if (file_ofs < 0 || file_ofs > file_length(file))
+        if (file_ofs < 0 || file_ofs > file_length(file)){
+            lock_release(&file_lock);
             goto done;
+        }
         file_seek(file, file_ofs);
 
-        if (file_read(file, &phdr, sizeof phdr) != sizeof phdr)
+        if (file_read(file, &phdr, sizeof phdr) != sizeof phdr){
+            lock_release(&file_lock);
             goto done;
+        }
         file_ofs += sizeof phdr;
         switch (phdr.p_type) {
         case PT_NULL:
@@ -429,6 +437,7 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
         case PT_DYNAMIC:
         case PT_INTERP:
         case PT_SHLIB:
+            lock_release(&file_lock);
             goto done;
         case PT_LOAD:
             if (validate_segment(&phdr, file)) {
@@ -450,14 +459,18 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
                     zero_bytes = ROUND_UP(page_offset + phdr.p_memsz, PGSIZE);
                 }
                 if (!load_segment(file, file_page, (void *) mem_page,
-                                  read_bytes, zero_bytes, writable))
+                                  read_bytes, zero_bytes, writable)){
+                        lock_release(&file_lock);
                     goto done;
-            } else
+                                  }
+            } else{
+                lock_release(&file_lock);
                 goto done;
+            }
             break;
         }
     }
-
+    lock_release(&file_lock);
     /* Set up stack. */
     if (!setup_stack(esp, argv, argc))
         goto done;
