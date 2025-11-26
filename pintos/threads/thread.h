@@ -16,6 +16,8 @@ enum thread_status {
     THREAD_DYING /* About to be destroyed. */
 };
 
+struct file;
+
 /* Thread identifier type.
    You can redefine this to whatever type you like. */
 typedef int tid_t;
@@ -97,6 +99,10 @@ struct thread {
 #ifdef USERPROG
     /* Owned by userprog/process.c. */
     uint32_t *pagedir; /* Page directory. */
+
+    struct file **fd_table;
+    int fd_count;
+    struct file *executable;
 #endif
 
     /* Owned by thread.c. */
