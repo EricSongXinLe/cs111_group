@@ -84,6 +84,18 @@ typedef int tid_t;
    only because they are mutually exclusive: only a thread in the
    ready state is on the run queue, whereas only a thread in the
    blocked state is on a semaphore wait list. */
+
+struct child_status {
+    int tid;                
+    int exit_code;          
+    bool loaded_success;    
+    
+    struct semaphore load_sema; // exec
+    struct semaphore exit_sema; // wait
+    
+    struct list_elem elem;     
+    int ref_count;              // Release when decrtease to 0
+};
 struct thread {
     /* Owned by thread.c. */
     tid_t tid; /* Thread identifier. */
@@ -103,6 +115,8 @@ struct thread {
     struct file **fd_table;
     int fd_count;
     struct file *executable;
+    struct list children_list;        
+    struct child_status *my_status;   //  Update on process_exit
 #endif
 
     /* Owned by thread.c. */
