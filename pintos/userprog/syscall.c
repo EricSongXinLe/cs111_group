@@ -9,7 +9,8 @@
 #include "filesys/filesys.h"
 #include "filesys/file.h"
 #include "devices/input.h"
-#include "userprog/process.h" // 必须包含，用于调用 process_execute
+#include "devices/shutdown.h" // 必须包含 shutdown_power_off
+#include "userprog/process.h" // 必须包含 process_execute
 
 static struct lock file_lock;
 
@@ -23,19 +24,18 @@ void check_address(void* addr) {
     }
 }
 
-/* 辅助函数：检查字符串是否合法 (用于文件名/命令行)
-   必须逐字符检查直到 \0，防止跨页越界访问内核空间 */
+/* 辅助函数：检查字符串是否合法
+   【修复版】必须先检查地址，再读取字符，防止跨页崩溃 */
 void check_string(const char* str) {
-    check_address((void*) str); // 先检查起始地址
-    while (*str != '\0') {
-        // 检查当前字符所在页是否合法
-        check_address((void*) str);
+    while (true) {
+        check_address((void*) str); // 1. 先检查当前地址是否合法
+        if (*str == '\0') break;    // 2. 再读取字符判断是否结束
         str++;
     }
 }
 
-/* 辅助函数：检查缓冲区是否合法 (用于 read/write)
-   必须检查缓冲区覆盖的所有页面 */
+/* 辅助函数：检查缓冲区是否合法
+   【修复版】检查缓冲区覆盖的所有页面 */
 void check_buffer(void* buffer, unsigned size) {
     if (size == 0) return;
     
@@ -55,11 +55,11 @@ void check_buffer(void* buffer, unsigned size) {
     }
 }
 
-/* 修改后的 exit：必须保存退出码给父进程！ */
+/* 退出函数 */
 void exit(int status) {
     struct thread *cur = thread_current();
     
-    // 【关键修复】保存退出码
+    // 【关键修复】将退出码保存到共享结构中，供父进程 wait 读取
     if (cur->my_status != NULL) {
         cur->my_status->exit_code = status;
     }
@@ -104,8 +104,7 @@ static void close_file(int fd) {
 static void syscall_handler(struct intr_frame *f UNUSED) {
     // 1. 检查栈指针 ESP
     check_address(f->esp);
-    // 2. 检查 syscall number (4字节) 是否完整在用户区
-    // 防止 sc-boundary-3 这种把 esp 放在页边缘的攻击
+    // 2. 检查 syscall number (4字节) 是否完整
     check_address((void*) (f->esp + 3)); 
 
     uint32_t *args = ((uint32_t *) f->esp);
@@ -125,7 +124,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             check_address((void*) (args+1));
             const char *cmd_line = (const char*) args[1];
             
-            // 【关键修复】使用 check_string 防止读取越界
+            // 使用修复后的 check_string
             check_string(cmd_line); 
             
             f->eax = process_execute(cmd_line);
@@ -144,7 +143,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             check_address((void*) (args+2));
             const char* file_name = (const char*) args[1];
             
-            check_string(file_name); // 使用 check_string
+            check_string(file_name); 
             unsigned size = args[2];
             
             lock_acquire(&file_lock);
@@ -209,7 +208,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             void* buffer = (void*) args[2];
             unsigned size = (unsigned) args[3];
 
-            // 【关键修复】使用 check_buffer 检查每一页
+            // 【关键】使用 check_buffer 检查每一页
             check_buffer(buffer, size);
 
             if (fd == 0) {
@@ -239,7 +238,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             const char* buffer = (const char*) args[2];
             unsigned size = (unsigned) args[3];
 
-            // 【关键修复】使用 check_buffer
+            // 【关键】使用 check_buffer
             check_buffer((void*)buffer, size);
 
             if (fd == 1) {
@@ -250,7 +249,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
                 lock_acquire(&file_lock);
                 struct file* file = get_file(fd);
                 if (file == NULL) {
-                    f->eax = -1; // 这里的行为取决于具体测试，通常无效fd返回-1或0，write bad fd通常不应崩溃
+                    f->eax = -1; 
                 } else {
                     f->eax = file_write(file, buffer, size);
                 }
