@@ -174,6 +174,7 @@ void process_exit(void) {
     }
 
     if (cur->executable != NULL) {
+        file_allow_write(cur->executable);
         file_close(cur->executable);
         cur->executable = NULL;
     }
@@ -304,6 +305,9 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
         goto done;
     }
 
+    thread_current()->executable = file;
+    file_deny_write(file);
+
     /* Read and verify executable header. */
     if (file_read(file, &ehdr, sizeof ehdr) != sizeof ehdr ||
         memcmp(ehdr.e_ident, "\177ELF\1\1\1", 7) || ehdr.e_type != 2 ||
@@ -376,7 +380,9 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
 
 done:
     /* We arrive here whether the load is successful or not. */
-    file_close(file);
+    if(success == false && file != NULL){ //we should only cleanup when it fails;  file_close will cleanup in process_exit when success
+        file_close(file);
+    }
     return success;
 }
 
