@@ -228,10 +228,14 @@ int process_wait(tid_t child_tid UNUSED) {
 }
 
 /* Free the current process's resources. */
+/* 在 userprog/process.c 中 */
+
+/* userprog/process.c */
+
 void process_exit(void) {
     struct thread *cur = thread_current();
 
-    /* 1. 关闭文件描述符 (保持你原有的逻辑) */
+    /* 1. 关闭文件描述符 (保持不变) */
     if (cur->fd_table != NULL) {
         for (int i = 2; i < 128; i++) {
             if (cur->fd_table[i] != NULL) {
@@ -242,7 +246,7 @@ void process_exit(void) {
         cur->fd_table = NULL;
     }
 
-    /* 2. [ROX] 重新允许写入并关闭可执行文件 */
+    /* 2. [ROX] 关闭可执行文件 (保持不变) */
     if (cur->executable != NULL) {
         file_allow_write(cur->executable);
         file_close(cur->executable);
@@ -250,51 +254,42 @@ void process_exit(void) {
     }
 
     /* 3. 通知父进程我退出了 */
-    // 如果父进程还在运行（my_status != NULL），更新退出码并 V 操作
     if (cur->my_status != NULL) {
         struct child_status *child = cur->my_status;
         
-        // 唤醒可能正在 wait 的父进程
         sema_up(&child->exit_sema); 
         
-        // 【新增】我（子进程）即将销毁，减少我对共享结构的引用
-        // 这一步至关重要！如果父进程早就死了（它已经减过一次），
-        // 那么现在 ref_count 就会变成 0，我们负责释放内存。
-        lock_acquire(&file_lock); // 建议加个锁保护 ref_count 操作，用 file_lock 或专门的锁
+        /* === [关键修复] 使用关中断保护 ref_count，防止内存泄漏 === */
+        enum intr_level old_level = intr_disable(); 
         child->ref_count--;
         if (child->ref_count == 0) {
             free(child);
         }
-        lock_release(&file_lock);
+        intr_set_level(old_level); 
+        /* ====================================================== */
     }
-    /* 4. 清理 orphaned children (孤儿进程) */
-    // 如果我有子进程，但我先死了，我需要释放它们的 child_status 结构体
-    // 否则这些内存永远不会被释放
-    // while (!list_empty(&cur->children_list)) {
-    //     struct list_elem *e = list_pop_front(&cur->children_list);
-    //     struct child_status *c = list_entry(e, struct child_status, elem);
-    //     free(c); 
-    // }
+
+    /* 4. 清理子进程列表 */
     struct list_elem *e = list_begin(&cur->children_list);
     while (e != list_end(&cur->children_list)) {
         struct list_elem *next = list_next(e);
         struct child_status *child = list_entry(e, struct child_status, elem);
         
-        // 1. 从我的列表中移除
         list_remove(e);
         
-        // 2. 【新增】减少引用计数 (而不是直接 free)
-        lock_acquire(&file_lock); // 保护 ref_count
+        /* === [关键修复] 同样使用关中断保护 === */
+        enum intr_level old_level = intr_disable();
         child->ref_count--;
         if (child->ref_count == 0) {
             free(child);
         }
-        lock_release(&file_lock);
+        intr_set_level(old_level);
+        /* ================================== */
         
         e = next;
     }
 
-    /* 5. 销毁页表 (保持你原有的逻辑) */
+    /* 5. 销毁页表 (保持不变) */
     uint32_t *pd = cur->pagedir;
     if (pd != NULL) {
         cur->pagedir = NULL;
@@ -484,9 +479,9 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
 
 done:
     /* We arrive here whether the load is successful or not. */
-    if(success == false && file != NULL){ //we should only cleanup when it fails;  file_close will cleanup in process_exit when success
-        file_close(file);
-    }
+    // if(success == false && file != NULL){ //we should only cleanup when it fails;  file_close will cleanup in process_exit when success
+    //     file_close(file);
+    // }
     return success;
 }
 

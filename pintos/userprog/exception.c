@@ -85,6 +85,11 @@ static void kill(struct intr_frame *f) {
                f->vec_no, intr_name(f->vec_no));
         intr_dump_frame(f);
         printf("%s: exit(-1)\n", thread_name());
+        
+        struct thread *cur = thread_current();
+        if (cur->my_status != NULL) {
+            cur->my_status->exit_code = -1;
+        }
         thread_exit();
 
     case SEL_KCSEG:
