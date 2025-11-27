@@ -271,10 +271,28 @@ void process_exit(void) {
     /* 4. 清理 orphaned children (孤儿进程) */
     // 如果我有子进程，但我先死了，我需要释放它们的 child_status 结构体
     // 否则这些内存永远不会被释放
-    while (!list_empty(&cur->children_list)) {
-        struct list_elem *e = list_pop_front(&cur->children_list);
-        struct child_status *c = list_entry(e, struct child_status, elem);
-        free(c); 
+    // while (!list_empty(&cur->children_list)) {
+    //     struct list_elem *e = list_pop_front(&cur->children_list);
+    //     struct child_status *c = list_entry(e, struct child_status, elem);
+    //     free(c); 
+    // }
+    struct list_elem *e = list_begin(&cur->children_list);
+    while (e != list_end(&cur->children_list)) {
+        struct list_elem *next = list_next(e);
+        struct child_status *child = list_entry(e, struct child_status, elem);
+        
+        // 1. 从父进程列表中移除
+        list_remove(e);
+        
+        // 2. 减少引用计数 (父进程的那一份引用)
+        child->ref_count--;
+        
+        // 3. 只有当引用计数为 0 时 (子进程也死了，或者还没创建成功)，才真正释放内存
+        if (child->ref_count == 0) {
+            free(child);
+        }
+        
+        e = next;
     }
 
     /* 5. 销毁页表 (保持你原有的逻辑) */
