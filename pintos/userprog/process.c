@@ -45,7 +45,6 @@ tid_t process_execute(const char *file_name) {
         return TID_ERROR;
     strlcpy(fn_copy, file_name, PGSIZE);
 
-    /* 解析程序名 (使用临时副本以免破坏 fn_copy) */
     char* temp_name = palloc_get_page(0);
     if (temp_name == NULL) {
         palloc_free_page(fn_copy);
@@ -57,13 +56,11 @@ tid_t process_execute(const char *file_name) {
     char *program_name = strtok_r(temp_name, " \t", &save_ptr);
 
     if (program_name == NULL) {
-        // 处理空命令的情况
         palloc_free_page(fn_copy);
         palloc_free_page(temp_name);
         return TID_ERROR;
     }
 
-    /* --- 同步逻辑 --- */
     struct child_status *child = malloc(sizeof(struct child_status));
     if (child == NULL) {
         palloc_free_page(fn_copy);
@@ -92,7 +89,6 @@ tid_t process_execute(const char *file_name) {
     args->file_name = fn_copy;
     args->child_status = child;
 
-    /* 创建线程 */
     tid = thread_create(program_name, PRI_DEFAULT, start_process, args);
 
     palloc_free_page(temp_name); 
@@ -106,11 +102,9 @@ tid_t process_execute(const char *file_name) {
     }
 
     child->tid = tid;
-    sema_down(&child->load_sema); // 等待加载
+    sema_down(&child->load_sema); 
 
     if (!child->loaded_success) {
-        // 加载失败，移除 child 并返回 -1
-        // 注意：此时子线程已经退出了，所以不需要担心并发访问
         list_remove(&child->elem);
         free(child); 
         return -1;
@@ -128,29 +122,25 @@ static void start_process(void *args_) {
     free(args); 
 
     struct intr_frame if_;
-    bool success = false; // 默认为 false
+    bool success = false; 
 
     struct thread *t = thread_current();
     t->my_status = child;
 
-    /* --- 修复后的参数解析逻辑 --- */
-    char *argv[64]; // 增加一点上限以防万一
+    char *argv[64];
     int argc = 0;
     char *token, *save_ptr;
 
-    // 直接从 file_name 开始解析，第一个 token 是程序名，后续是参数
-    // 这会自动处理 "do-nothing" 这种没有参数的情况，不会越界
     for (token = strtok_r(file_name, " \t\n\r", &save_ptr); token != NULL;
          token = strtok_r(NULL, " \t\n\r", &save_ptr)) {
         
-        if (argc >= 63) break; // 防止溢出
+        if (argc >= 63) break; 
         argv[argc++] = token;
     }
     argv[argc] = NULL; 
 
     char *program_name = argv[0];
 
-    /* 初始化中断帧 */
     t->fd_table = palloc_get_page(PAL_ZERO);
     t->fd_count = 2; 
 
@@ -159,19 +149,16 @@ static void start_process(void *args_) {
     if_.cs = SEL_UCSEG;
     if_.eflags = FLAG_IF | FLAG_MBS;
     
-    /* 只有当解析出程序名时才加载 */
     if (argc > 0) {
         success = load(program_name, &if_.eip, &if_.esp, argv, argc);
     }
     
-    /* 通知父进程 */
     if (child != NULL) {
         child->loaded_success = success;
         sema_up(&child->load_sema); 
     }
 
-    /* 清理资源 */
-    palloc_free_page(file_name); // 此时参数已经拷贝到栈上，可以释放 fn_copy
+    palloc_free_page(file_name); 
 
     if (!success) {
         thread_exit();
@@ -196,7 +183,6 @@ int process_wait(tid_t child_tid UNUSED) {
     struct list_elem *e;
     struct child_status *child = NULL;
 
-    /* 1. 在当前线程的 children_list 中查找对应的 child_tid */
     for (e = list_begin(&cur->children_list); e != list_end(&cur->children_list); e = list_next(e)) {
         struct child_status *c = list_entry(e, struct child_status, elem);
         if (c->tid == child_tid) {
@@ -205,25 +191,19 @@ int process_wait(tid_t child_tid UNUSED) {
         }
     }
 
-    /* 2. 如果没找到（不是我的子进程），或者已经 wait 过了，返回 -1 */
     if (child == NULL) {
         return -1;
     }
 
-    /* 3. 将其从 children_list 移除，防止重复 wait */
     list_remove(&child->elem);
 
-    /* 4. 等待子进程退出 (sema_down 会阻塞直到子进程调用 exit) */
     sema_down(&child->exit_sema);
 
-    /* 5. 获取退出码 */
     int status = child->exit_code;
 
-    /* 6. 释放结构体 */
-    // 因为我们已经从 list 移除，且子进程已死（exit_sema 触发），
-    // 此时唯一的引用者就是我们，可以安全释放。
+
     //free(child);
-    enum intr_level old_level = intr_disable(); // 关中断保护
+    enum intr_level old_level = intr_disable();
     child->ref_count--;
     if (child->ref_count == 0) {
         free(child);
@@ -234,14 +214,12 @@ int process_wait(tid_t child_tid UNUSED) {
 }
 
 /* Free the current process's resources. */
-/* 在 userprog/process.c 中 */
 
 /* userprog/process.c */
 
 void process_exit(void) {
     struct thread *cur = thread_current();
 
-    /* 1. 关闭文件描述符 (保持不变) */
     if (cur->fd_table != NULL) {
         for (int i = 2; i < 128; i++) {
             if (cur->fd_table[i] != NULL) {
@@ -252,50 +230,40 @@ void process_exit(void) {
         cur->fd_table = NULL;
     }
 
-    /* 2. [ROX] 关闭可执行文件 (保持不变) */
     if (cur->executable != NULL) {
         file_allow_write(cur->executable);
         file_close(cur->executable);
         cur->executable = NULL;
     }
 
-    /* 3. 通知父进程我退出了 */
     if (cur->my_status != NULL) {
         struct child_status *child = cur->my_status;
         
         sema_up(&child->exit_sema); 
-        
-        /* === [关键修复] 使用关中断保护 ref_count，防止内存泄漏 === */
         enum intr_level old_level = intr_disable(); 
         child->ref_count--;
         if (child->ref_count == 0) {
             free(child);
         }
         intr_set_level(old_level); 
-        /* ====================================================== */
     }
 
-    /* 4. 清理子进程列表 */
     struct list_elem *e = list_begin(&cur->children_list);
     while (e != list_end(&cur->children_list)) {
         struct list_elem *next = list_next(e);
         struct child_status *child = list_entry(e, struct child_status, elem);
         
         list_remove(e);
-        
-        /* === [关键修复] 同样使用关中断保护 === */
         enum intr_level old_level = intr_disable();
         child->ref_count--;
         if (child->ref_count == 0) {
             free(child);
         }
         intr_set_level(old_level);
-        /* ================================== */
         
         e = next;
     }
 
-    /* 5. 销毁页表 (保持不变) */
     uint32_t *pd = cur->pagedir;
     if (pd != NULL) {
         cur->pagedir = NULL;
@@ -484,7 +452,6 @@ bool load(const char *file_name, void (**eip)(void), void **esp, char** argv, in
     success = true;
 
 done:
-    /* We arrive here whether the load is successful or not. */
     // if(success == false && file != NULL){ //we should only cleanup when it fails;  file_close will cleanup in process_exit when success
     //     file_close(file);
     // }
