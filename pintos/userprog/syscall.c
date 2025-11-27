@@ -84,7 +84,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
     check_address(f->esp);
     if ((uint32_t)f->esp % 4 != 0) {
         exit(-1);
-    }
+    } //???
     check_address((void*) (f->esp + 3));
     /* In sc-boundary-3 they would set ESP right next to invalid user address, so start of esp and end must be checked*/
     uint32_t *args = ((uint32_t *) f->esp);
@@ -278,11 +278,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             check_address((void *)(args + 1)); 
             const char* cmd_line = (const char*) args[1];
             check_string(cmd_line);
-            check_address((void*) cmd_line);
-            size_t size = strlen(cmd_line) + 1;
-            if(size > 0){
-                check_address((void*)(cmd_line + size -1));
-            }
+            //do not use strlen
             tid_t tid = process_execute(cmd_line);
             f->eax = tid;
             break;
