@@ -254,20 +254,19 @@ void process_exit(void) {
     if (cur->my_status != NULL) {
         struct child_status *child = cur->my_status;
         
-        // 注意：exit_code 的设置通常在 syscall exit() 中完成，
-        // 但如果是因异常（如 page fault）导致的 process_exit，
-        // 我们需要确保 exit_code 被设为 -1。
-        // 为了安全，如果这里发现 exit_code 还是初始值，可能需要设为 -1?
-        // 不过通常异常处理函数会调用 exit(-1)。
-        
+        // 唤醒可能正在 wait 的父进程
         sema_up(&child->exit_sema); 
         
-        // 子进程不再持有该结构体的引用。
-        // 具体的释放由父进程 wait 时完成。
-        // 如果父进程已经死了，这里其实会造成微小的内存泄漏（child结构体），
-        // 但在这个简单的实验框架下是可以接受的，或者需要更复杂的引用计数。
+        // 【新增】我（子进程）即将销毁，减少我对共享结构的引用
+        // 这一步至关重要！如果父进程早就死了（它已经减过一次），
+        // 那么现在 ref_count 就会变成 0，我们负责释放内存。
+        lock_acquire(&file_lock); // 建议加个锁保护 ref_count 操作，用 file_lock 或专门的锁
+        child->ref_count--;
+        if (child->ref_count == 0) {
+            free(child);
+        }
+        lock_release(&file_lock);
     }
-
     /* 4. 清理 orphaned children (孤儿进程) */
     // 如果我有子进程，但我先死了，我需要释放它们的 child_status 结构体
     // 否则这些内存永远不会被释放
@@ -281,16 +280,16 @@ void process_exit(void) {
         struct list_elem *next = list_next(e);
         struct child_status *child = list_entry(e, struct child_status, elem);
         
-        // 1. 从父进程列表中移除
+        // 1. 从我的列表中移除
         list_remove(e);
         
-        // 2. 减少引用计数 (父进程的那一份引用)
+        // 2. 【新增】减少引用计数 (而不是直接 free)
+        lock_acquire(&file_lock); // 保护 ref_count
         child->ref_count--;
-        
-        // 3. 只有当引用计数为 0 时 (子进程也死了，或者还没创建成功)，才真正释放内存
         if (child->ref_count == 0) {
             free(child);
         }
+        lock_release(&file_lock);
         
         e = next;
     }
