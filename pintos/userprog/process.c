@@ -222,7 +222,13 @@ int process_wait(tid_t child_tid UNUSED) {
     /* 6. 释放结构体 */
     // 因为我们已经从 list 移除，且子进程已死（exit_sema 触发），
     // 此时唯一的引用者就是我们，可以安全释放。
-    free(child);
+    //free(child);
+    enum intr_level old_level = intr_disable(); // 关中断保护
+    child->ref_count--;
+    if (child->ref_count == 0) {
+        free(child);
+    }
+    intr_set_level(old_level);
 
     return status;
 }

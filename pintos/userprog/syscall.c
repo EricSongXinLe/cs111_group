@@ -27,7 +27,7 @@ void exit(int status){
     struct thread* t = thread_current();
     if (t->my_status != NULL) {
         t->my_status->exit_code = status;
-        sema_up(&t->my_status->exit_sema);
+        //sema_up(&t->my_status->exit_sema);
     }
     printf("%s: exit(%d)\n", t->name, status); //do NOT CHANGE THIS FORMAT!!!
     thread_exit();
