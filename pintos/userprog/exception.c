@@ -102,6 +102,22 @@ static void kill(struct intr_frame *f) {
                intr_name(f->vec_no), f->cs);
         thread_exit();
     }
+    // 1. 获取当前线程
+    struct thread *cur = thread_current();
+    
+    // 2. 设置退出码为 -1 (表示异常退出)
+    // 如果你有 my_status 结构体，必须在这里更新它，因为 syscall exit 不会被调用
+    if (cur->my_status != NULL) {
+        cur->my_status->exit_code = -1;
+    }
+    
+    // 3. 打印必选的退出信息 (格式必须严格匹配: "name: exit(-1)")
+    // 这是 pass bad-read, bad-write, multi-oom 等测试的关键
+    printf("%s: exit(%d)\n", cur->name, -1);
+    
+    /* --- 新增代码结束 --- */
+
+    thread_exit();
 }
 
 /* Page fault handler.  This is a skeleton that must be filled in
