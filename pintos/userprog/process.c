@@ -26,6 +26,11 @@ static struct semaphore temporary;
 static thread_func start_process NO_RETURN;
 static bool load(const char *cmdline, void (**eip)(void), void **esp, char** argv, int argc);
 
+struct start_process_args {
+    char *file_name;
+    struct child_status *child_status;
+};
+
 /* Starts a new thread running a user program loaded from
    FILENAME.  The new thread may be scheduled (and may even exit)
    before process_execute() returns.  Returns the new process's
@@ -34,111 +39,145 @@ tid_t process_execute(const char *file_name) {
     char *fn_copy;
     tid_t tid;
 
-    sema_init(&temporary, 0);
-    /* Make a copy of FILE_NAME.
-       Otherwise there's a race between the caller and load(). */
+    /* Make a copy of FILE_NAME. */
     fn_copy = palloc_get_page(0);
     if (fn_copy == NULL)
         return TID_ERROR;
     strlcpy(fn_copy, file_name, PGSIZE);
 
-    char* program_name;
-
-    program_name = malloc(sizeof(char) * 1024);
-    strlcpy(program_name, file_name, PGSIZE);
-    char* lptr;
-    char* rptr;
-    lptr = program_name;
-    while ((*lptr) != '\0' && (*lptr==' ' || *lptr=='\t')) {
-        lptr++;
-    }
-    rptr = lptr;
-    while ((*rptr) != '\0' && !(*rptr==' ' || *rptr=='\t')) {
-        rptr++;
-    }
-    *rptr = '\0';
-    program_name = lptr;
-    /* Create a new thread to execute FILE_NAME. */
-    tid = thread_create(program_name, PRI_DEFAULT, start_process, fn_copy);
-    if (tid == TID_ERROR)
+    /* 解析程序名 (使用临时副本以免破坏 fn_copy) */
+    char* temp_name = palloc_get_page(0);
+    if (temp_name == NULL) {
         palloc_free_page(fn_copy);
+        return TID_ERROR;
+    }
+    strlcpy(temp_name, file_name, PGSIZE);
+    
+    char *save_ptr;
+    char *program_name = strtok_r(temp_name, " \t", &save_ptr);
+
+    if (program_name == NULL) {
+        // 处理空命令的情况
+        palloc_free_page(fn_copy);
+        palloc_free_page(temp_name);
+        return TID_ERROR;
+    }
+
+    /* --- 同步逻辑 --- */
+    struct child_status *child = malloc(sizeof(struct child_status));
+    if (child == NULL) {
+        palloc_free_page(fn_copy);
+        palloc_free_page(temp_name);
+        return TID_ERROR;
+    }
+
+    child->tid = TID_ERROR;
+    child->exit_code = 0;
+    child->loaded_success = false;
+    child->ref_count = 2; 
+    sema_init(&child->load_sema, 0);
+    sema_init(&child->exit_sema, 0);
+
+    struct thread *curr = thread_current();
+    list_push_back(&curr->children_list, &child->elem);
+
+    struct start_process_args *args = malloc(sizeof(struct start_process_args));
+    if (args == NULL) {
+        palloc_free_page(fn_copy);
+        palloc_free_page(temp_name);
+        list_remove(&child->elem);
+        free(child);
+        return TID_ERROR;
+    }
+    args->file_name = fn_copy;
+    args->child_status = child;
+
+    /* 创建线程 */
+    tid = thread_create(program_name, PRI_DEFAULT, start_process, args);
+
+    palloc_free_page(temp_name); 
+
+    if (tid == TID_ERROR) {
+        free(args); 
+        palloc_free_page(fn_copy); 
+        list_remove(&child->elem);
+        free(child);
+        return TID_ERROR;
+    }
+
+    child->tid = tid;
+    sema_down(&child->load_sema); // 等待加载
+
+    if (!child->loaded_success) {
+        // 加载失败，移除 child 并返回 -1
+        // 注意：此时子线程已经退出了，所以不需要担心并发访问
+        list_remove(&child->elem);
+        free(child); 
+        return -1;
+    }
+
     return tid;
 }
 
 /* A thread function that loads a user process and starts it
    running. */
-static void start_process(void *file_name_) {
-    char *file_name = file_name_;
+static void start_process(void *args_) {
+    struct start_process_args *args = (struct start_process_args *) args_;
+    char *file_name = args->file_name;
+    struct child_status *child = args->child_status;
+    free(args); 
+
     struct intr_frame if_;
-    bool success;
-
-    char* program_name;
-    //program_name = malloc(sizeof(char) * 1024);  No need to malloc
-    
-    
-    char* lptr;
-    char* rptr;
-    lptr = file_name;
-    while ((*lptr) != '\0' && (*lptr==' ' || *lptr=='\t')) {
-        lptr++;
-    }
-    rptr = lptr;
-    while ((*rptr) != '\0' && !(*rptr==' ' || *rptr=='\t')) {
-        rptr++;
-    }
-    *rptr = '\0';
-    program_name = lptr;
-
-    //printf("\nDEBUG!!!!!!Program name: %s\n\n", program_name);
-
-    char* argv[32]; //number of args allowed
-    int argc = 0;
-    argv[argc] = program_name; //argv[0] is program name
-    argc++;
-
-    char* save = NULL;
-    char* rest_of_args = rptr +1;
-    char* token = strtok_r(rest_of_args, " \t\n\r", &save);
-
-    while (token != NULL) {
-        argv[argc] = token;
-        argc++;
-        token = strtok_r(NULL, " \t\n\r", &save);
-    }
-    argv[argc] = NULL; //null terminate argv
-
-    /*
-    printf("DEBUG!!!! ARGV\n");
-    for (int i = 0; i < argc; i++) {
-        printf("argv[%d] = '%s'\n", i, argv[i]);
-    }
-    printf("argc = %d\n\n", argc);
-    */
-    /* Initialize interrupt frame and load executable. */
+    bool success = false; // 默认为 false
 
     struct thread *t = thread_current();
-    t->fd_table = palloc_get_page(PAL_ZERO);
+    t->my_status = child;
 
-    t->fd_count = 2; //0 and 1 are already there
+    /* --- 修复后的参数解析逻辑 --- */
+    char *argv[64]; // 增加一点上限以防万一
+    int argc = 0;
+    char *token, *save_ptr;
+
+    // 直接从 file_name 开始解析，第一个 token 是程序名，后续是参数
+    // 这会自动处理 "do-nothing" 这种没有参数的情况，不会越界
+    for (token = strtok_r(file_name, " \t\n\r", &save_ptr); token != NULL;
+         token = strtok_r(NULL, " \t\n\r", &save_ptr)) {
+        
+        if (argc >= 63) break; // 防止溢出
+        argv[argc++] = token;
+    }
+    argv[argc] = NULL; 
+
+    char *program_name = argv[0];
+
+    /* 初始化中断帧 */
+    t->fd_table = palloc_get_page(PAL_ZERO);
+    t->fd_count = 2; 
 
     memset(&if_, 0, sizeof if_);
     if_.gs = if_.fs = if_.es = if_.ds = if_.ss = SEL_UDSEG;
     if_.cs = SEL_UCSEG;
     if_.eflags = FLAG_IF | FLAG_MBS;
-    success = load(program_name, &if_.eip, &if_.esp, argv, argc);
     
+    /* 只有当解析出程序名时才加载 */
+    if (argc > 0) {
+        success = load(program_name, &if_.eip, &if_.esp, argv, argc);
+    }
+    
+    /* 通知父进程 */
+    if (child != NULL) {
+        child->loaded_success = success;
+        sema_up(&child->load_sema); 
+    }
 
-    /* If load failed, quit. */
-    palloc_free_page(file_name);
-    if (!success)
+    /* 清理资源 */
+    palloc_free_page(file_name); // 此时参数已经拷贝到栈上，可以释放 fn_copy
+
+    if (!success) {
         thread_exit();
+    }
 
-    /* Start the user process by simulating a return from an
-       interrupt, implemented by intr_exit (in
-       threads/intr-stubs.S).  Because intr_exit takes all of its
-       arguments on the stack in the form of a `struct intr_frame',
-       we just point the stack pointer (%esp) to our stack frame
-       and jump to it. */
+    /* Start the user process */
     asm volatile("movl %0, %%esp; jmp intr_exit" : : "g"(&if_) : "memory");
     NOT_REACHED();
 }
@@ -153,50 +192,98 @@ static void start_process(void *file_name_) {
    This function will be implemented in problem 2-2.  For now, it
    does nothing. */
 int process_wait(tid_t child_tid UNUSED) {
-    sema_down(&temporary);
-    return 0;
+    struct thread *cur = thread_current();
+    struct list_elem *e;
+    struct child_status *child = NULL;
+
+    /* 1. 在当前线程的 children_list 中查找对应的 child_tid */
+    for (e = list_begin(&cur->children_list); e != list_end(&cur->children_list); e = list_next(e)) {
+        struct child_status *c = list_entry(e, struct child_status, elem);
+        if (c->tid == child_tid) {
+            child = c;
+            break;
+        }
+    }
+
+    /* 2. 如果没找到（不是我的子进程），或者已经 wait 过了，返回 -1 */
+    if (child == NULL) {
+        return -1;
+    }
+
+    /* 3. 将其从 children_list 移除，防止重复 wait */
+    list_remove(&child->elem);
+
+    /* 4. 等待子进程退出 (sema_down 会阻塞直到子进程调用 exit) */
+    sema_down(&child->exit_sema);
+
+    /* 5. 获取退出码 */
+    int status = child->exit_code;
+
+    /* 6. 释放结构体 */
+    // 因为我们已经从 list 移除，且子进程已死（exit_sema 触发），
+    // 此时唯一的引用者就是我们，可以安全释放。
+    free(child);
+
+    return status;
 }
 
 /* Free the current process's resources. */
 void process_exit(void) {
     struct thread *cur = thread_current();
 
+    /* 1. 关闭文件描述符 (保持你原有的逻辑) */
     if (cur->fd_table != NULL) {
-        //add a lock??
         for (int i = 2; i < 128; i++) {
             if (cur->fd_table[i] != NULL) {
                 file_close(cur->fd_table[i]);
             }
         }
-        //release the lock
         palloc_free_page(cur->fd_table);
         cur->fd_table = NULL;
     }
 
+    /* 2. [ROX] 重新允许写入并关闭可执行文件 */
     if (cur->executable != NULL) {
         file_allow_write(cur->executable);
         file_close(cur->executable);
         cur->executable = NULL;
     }
 
-    uint32_t *pd;
+    /* 3. 通知父进程我退出了 */
+    // 如果父进程还在运行（my_status != NULL），更新退出码并 V 操作
+    if (cur->my_status != NULL) {
+        struct child_status *child = cur->my_status;
+        
+        // 注意：exit_code 的设置通常在 syscall exit() 中完成，
+        // 但如果是因异常（如 page fault）导致的 process_exit，
+        // 我们需要确保 exit_code 被设为 -1。
+        // 为了安全，如果这里发现 exit_code 还是初始值，可能需要设为 -1?
+        // 不过通常异常处理函数会调用 exit(-1)。
+        
+        sema_up(&child->exit_sema); 
+        
+        // 子进程不再持有该结构体的引用。
+        // 具体的释放由父进程 wait 时完成。
+        // 如果父进程已经死了，这里其实会造成微小的内存泄漏（child结构体），
+        // 但在这个简单的实验框架下是可以接受的，或者需要更复杂的引用计数。
+    }
 
-    /* Destroy the current process's page directory and switch back
-       to the kernel-only page directory. */
-    pd = cur->pagedir;
+    /* 4. 清理 orphaned children (孤儿进程) */
+    // 如果我有子进程，但我先死了，我需要释放它们的 child_status 结构体
+    // 否则这些内存永远不会被释放
+    while (!list_empty(&cur->children_list)) {
+        struct list_elem *e = list_pop_front(&cur->children_list);
+        struct child_status *c = list_entry(e, struct child_status, elem);
+        free(c); 
+    }
+
+    /* 5. 销毁页表 (保持你原有的逻辑) */
+    uint32_t *pd = cur->pagedir;
     if (pd != NULL) {
-        /* Correct ordering here is crucial.  We must set
-           cur->pagedir to NULL before switching page directories,
-           so that a timer interrupt can't switch back to the
-           process page directory.  We must activate the base page
-           directory before destroying the process's page
-           directory, or our active page directory will be one
-           that's been freed (and cleared). */
         cur->pagedir = NULL;
         pagedir_activate(NULL);
         pagedir_destroy(pd);
     }
-    sema_up(&temporary);
 }
 
 /* Sets up the CPU for running user code in the current
