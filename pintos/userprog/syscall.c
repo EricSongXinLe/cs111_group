@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <syscall-nr.h>
+#include <string.h>
 
 #include "threads/interrupt.h"
 #include "threads/thread.h"
@@ -15,12 +16,20 @@
 #include "filesys/file.h"
 #include "devices/input.h"
 
+#include "devices/shutdown.h"
+#include "userprog/process.h"
+
 static struct lock file_lock;
 
 static void syscall_handler(struct intr_frame *);
 
 void exit(int status){
-    printf("%s: exit(%d)\n", thread_current()->name, status); //do NOT CHANGE THIS FORMAT!!!
+    struct thread* t = thread_current();
+    if (t->my_status != NULL) {
+        t->my_status->exit_code = status;
+        sema_up(&t->my_status->exit_sema);
+    }
+    printf("%s: exit(%d)\n", t->name, status); //do NOT CHANGE THIS FORMAT!!!
     thread_exit();
 }
 
@@ -29,6 +38,15 @@ void check_address(void* addr){
         exit(-1);
     }
 }
+
+void check_string(const char* str) {
+    check_address((void*) str);
+    while (*str != '\0') {
+        str++;
+        check_address((void*) str); 
+    }
+}
+
 void syscall_init(void) {
     intr_register_int(0x30, 3, INTR_ON, syscall_handler, "syscall");
     lock_init(&file_lock);
@@ -64,6 +82,9 @@ static void close_file(int fd) {
 
 static void syscall_handler(struct intr_frame *f UNUSED) {
     check_address(f->esp);
+    if ((uint32_t)f->esp % 4 != 0) {
+        exit(-1);
+    }
     check_address((void*) (f->esp + 3));
     /* In sc-boundary-3 they would set ESP right next to invalid user address, so start of esp and end must be checked*/
     uint32_t *args = ((uint32_t *) f->esp);
@@ -131,6 +152,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             check_address((void*) (args+1));
             check_address((void*) (args+2));
             const char* file_name = (const char*) args[1];
+            check_string(file_name);
             check_address((void*) file_name); // MUST CHECK file name as well!!
             size_t size = args[2];
             lock_acquire(&file_lock);
@@ -142,6 +164,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
         case SYS_OPEN: {
             check_address((void*) (args+1));
             const char* file = (const char*) args[1];
+            check_string(file);
             check_address((void*) file);
             lock_acquire(&file_lock);
             struct file* ptr = filesys_open(file);
@@ -160,6 +183,7 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
         case SYS_REMOVE: {
             check_address((void *)(args + 1)); 
             const char *file = (const char *)args[1];
+            check_string(file);
             check_address((void*)file);
 
             lock_acquire(&file_lock);
@@ -246,6 +270,31 @@ static void syscall_handler(struct intr_frame *f UNUSED) {
             lock_release(&file_lock);
             break;
         }
+        case SYS_HALT:
+            shutdown_power_off();
+            break;
+        
+        case SYS_EXEC:{
+            check_address((void *)(args + 1)); 
+            const char* cmd_line = (const char*) args[1];
+            check_string(cmd_line);
+            check_address((void*) cmd_line);
+            size_t size = strlen(cmd_line) + 1;
+            if(size > 0){
+                check_address((void*)(cmd_line + size -1));
+            }
+            tid_t tid = process_execute(cmd_line);
+            f->eax = tid;
+            break;
+        }
+        case SYS_WAIT:{
+            check_address((void *)(args + 1)); 
+            tid_t child_tid = (tid_t) args[1];
+            int wait_status = process_wait(child_tid);
+            f->eax = wait_status;
+            break;
+        }
+
         default:
             exit(-1);
             break;
