@@ -16,6 +16,8 @@ enum thread_status {
     THREAD_DYING /* About to be destroyed. */
 };
 
+struct file;
+
 /* Thread identifier type.
    You can redefine this to whatever type you like. */
 typedef int tid_t;
@@ -82,6 +84,18 @@ typedef int tid_t;
    only because they are mutually exclusive: only a thread in the
    ready state is on the run queue, whereas only a thread in the
    blocked state is on a semaphore wait list. */
+
+struct child_status {
+    int tid;                
+    int exit_code;          
+    bool loaded_success;    
+    
+    struct semaphore load_sema; // exec
+    struct semaphore exit_sema; // wait
+    
+    struct list_elem elem;     
+    int ref_count;              // Release when decrtease to 0
+};
 struct thread {
     /* Owned by thread.c. */
     tid_t tid; /* Thread identifier. */
@@ -97,6 +111,12 @@ struct thread {
 #ifdef USERPROG
     /* Owned by userprog/process.c. */
     uint32_t *pagedir; /* Page directory. */
+
+    struct file **fd_table;
+    int fd_count;
+    struct file *executable;
+    struct list children_list;        
+    struct child_status *my_status;   //  Update on process_exit
 #endif
 
     /* Owned by thread.c. */
